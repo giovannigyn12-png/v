@@ -16,11 +16,10 @@ public class MainActivity extends Activity {
  private void button(LinearLayout l,String s,View.OnClickListener a){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(a);l.addView(b);}
  @Override public void onCreate(Bundle b){super.onCreate(b);
   ScrollView scroll=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(22,24,22,28);l.setBackgroundColor(0xff111b24);scroll.addView(l);setContentView(scroll);
-  l.addView(label("ATLAS GUARD 0.1.6",24));status=label("",16);l.addView(status);
+  l.addView(label("ATLAS GUARD 0.1.7",24));status=label("",16);l.addView(status);
   button(l,"Ativar proteção DNS",v->{Diagnostics.add("UI: ativar");Intent i=VpnService.prepare(this);if(i!=null)startActivityForResult(i,7);else activate();});
   button(l,"Desativar proteção",v->{FilterService.stopNow();stopService(new Intent(this,FilterService.class));});
   button(l,"YouTube • navegador integrado",v->startActivity(new Intent(this,VideoActivity.class)));
-  button(l,"Área restrita • PIN",v->startActivity(new Intent(this,RestrictedActivity.class)));
   button(l,"Executar teste de conexão",v->test());
   button(l,"Copiar relatório de diagnóstico",v->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Atlas Guard",Diagnostics.report()));Toast.makeText(this,"Relatório copiado",Toast.LENGTH_SHORT).show();});
   button(l,"Limpar relatório",v->{Diagnostics.clear();Diagnostics.add("Relatório limpo");});
