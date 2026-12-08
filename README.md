@@ -8,3 +8,5 @@ Diagnóstico ao vivo: eventos em RAM (120), nomes de domínios ocultos por padr�
 0.1.5 parte da VPN 0.1.2 relatada funcional. Menu com YouTube, área restrita PIN de teste 1234 (fixo e público), sessão de 5 minutos, restauração ao sair, retorno ao menu em ambas as áreas. Sessão suspende filtro adulto para todo o dispositivo; DNS em cache pode persistir. Não é controle parental robusto. Sem sites pré-configurados. Não testado em dispositivo.
 
 0.1.5: remove a exceção DNS global. A janela protegida usa proxy HTTPS CONNECT local temporário via AndroidX WebKit com DNS separado, mantém o filtro familiar no VPN. Links provenientes da lista local, navegação apenas HTTPS, bloqueio de anúncios por domínio. Proxy em loopback com porta dinâmica, encerra conexões ao sair; não é segurança contra apps que deliberadamente contornem DNS ou descubram a porta local. Sem garantia de reprodução ou compatibilidade de todos os sites. Testar em aparelho.
+
+0.1.6: sessão protegida de até 60 minutos; mantém encerramento ao sair da janela. PIN de teste inalterado.

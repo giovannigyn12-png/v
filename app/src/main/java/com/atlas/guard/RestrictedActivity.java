@@ -41,21 +41,21 @@ public class RestrictedActivity extends Activity {
    ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(pin.getWindowToken(),0);
    if(!FilterService.running){pin.setError("Ative a proteção DNS no menu antes do teste");return;}
    new android.app.AlertDialog.Builder(this).setTitle("Sessão temporária")
-    .setMessage("A sessão usa um caminho de rede separado para esta janela. O DNS familiar do dispositivo permanece ativo. A sessão termina ao sair ou após 5 minutos. Isolamento experimental.")
-    .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar 5 minutos",(d,w)->showBrowser()).show();
+    .setMessage("A sessão usa um caminho de rede separado para esta janela. O DNS familiar do dispositivo permanece ativo. A sessão termina ao sair ou após 60 minutos. Isolamento experimental.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar 60 minutos",(d,w)->showBrowser()).show();
   });
  }
  private void showBrowser(){
   if(!FilterService.running){showPin();return;}
   if(!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)){Toast.makeText(this,"Atualize Android System WebView. Sessão indisponível.",Toast.LENGTH_LONG).show();return;}
   try{proxy=new RestrictedProxy();}catch(java.io.IOException e){Toast.makeText(this,"Falha ao iniciar sessão",Toast.LENGTH_LONG).show();return;}
-  open=true;proxyConfigured=true;final int token=++generation;timer.postDelayed(expire,300000);
+  open=true;proxyConfigured=true;final int token=++generation;timer.postDelayed(expire,3600000L);
   LinearLayout waiting=base();text(waiting,"Preparando sessão isolada…");
   try{ProxyController.getInstance().setProxyOverride(new ProxyConfig.Builder().addProxyRule("127.0.0.1:"+proxy.port()).removeImplicitRules().build(),command->timer.post(command),()->{if(open&&token==generation&&!isFinishing())renderBrowser();});}
   catch(Exception e){lock();showPin();Toast.makeText(this,"Proxy indisponível",Toast.LENGTH_LONG).show();}
  }
  private void renderBrowser(){
-  LinearLayout l=base();text(l,"Área restrita • sessão de até 5 minutos");
+  LinearLayout l=base();text(l,"Área restrita • sessão de até 60 minutos");
   HorizontalScrollView shortcuts=new HorizontalScrollView(this);LinearLayout buttons=new LinearLayout(this);buttons.setOrientation(0);shortcuts.addView(buttons);l.addView(shortcuts);
   String[] sites={"pornhub.com","xvideos.com","xnxx.com","xhamster.com","redtube.com","youporn.com","youjizz.com","spankbang.com"};
   for(String site:sites){Button shortcut=new Button(this);shortcut.setText(site);shortcut.setAllCaps(false);shortcut.setOnClickListener(v->{if(open&&FilterService.running&&web!=null)web.loadUrl("https://"+site+"/");});buttons.addView(shortcut);}
