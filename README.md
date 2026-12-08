@@ -1,4 +1,6 @@
-# Atlas Guard 0.1.1 — experimental Android
+# Atlas Guard 0.1.2 — experimental Android
 VPN local somente DNS + lista de domínios local + DNS-over-HTTPS AdGuard Family, com fallback UDP sem criptografia e desligamento automático após falhas repetidas. Não é uma VPN de tráfego completo. Não envia histórico a servidor próprio, não instala CA, não exige root. O provedor DNS recebe as consultas e seus termos de privacidade se aplicam. Desative o DNS privado estrito e outras VPNs antes de testar. Não habilite VPN sempre ativa/lockdown. A implementação intercepta IPv4 UDP DNS dirigido ao endereço virtual; DNS próprio, DoH, TCP DNS e outras rotas podem contornar ou falhar. Não há garantia de proteção total. Se a conexão falhar, desative o filtro.
 Navegador WebView exclusivo de YouTube: filtros de host e regras DOM experimentais. Não altera o app oficial, não simula assinatura, não garante vídeo ou remoção de anúncios. Não use login nesta versão. A lista local é pequena; categorias adicionais vêm do AdGuard Family. Não há mecanismo antidesativação.
 Build: Java 17, Android SDK 35, Gradle 8.9; gradle :app:assembleDebug. O APK de teste é assinado com chave debug (não para publicação). Testar em aparelho antes de confiar na proteção. Ações do GitHub geram o artefato AtlasGuard-APK.
+
+Diagnóstico ao vivo: eventos em RAM (120), nomes de domínios ocultos por padrão, botão copiar, testes de DNS/HTTPS, TUN não bloqueante e parada explícita. SDK alvo 34 para evitar problemas de sobreposição visual. Não testado em dispositivo.

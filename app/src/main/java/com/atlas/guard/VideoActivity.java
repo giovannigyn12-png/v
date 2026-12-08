@@ -18,6 +18,7 @@ public class VideoActivity extends Activity{
  web.setWebViewClient(new WebViewClient(){
   @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return r.isForMainFrame()&&!allowed(r.getUrl());}
   @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){if(Blocklist.match(r.getUrl().getHost()))return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));return null;}
+  @Override public void onReceivedError(WebView w,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())Diagnostics.add("WEBVIEW ERRO "+Diagnostics.name(r.getUrl().getHost())+" código="+e.getErrorCode()+" "+e.getDescription());}
   @Override public void onPageFinished(WebView w,String u){if(allowed(Uri.parse(u)))w.evaluateJavascript(SCRIPT,null);}
  });web.setWebChromeClient(new WebChromeClient());home.setOnClickListener(v->web.loadUrl("https://m.youtube.com/"));web.loadUrl("https://m.youtube.com/");
  }

@@ -18,68 +18,82 @@ public class FilterService extends VpnService {
  private final java.util.concurrent.atomic.AtomicInteger failures=new java.util.concurrent.atomic.AtomicInteger();
  private volatile long tlsUnavailableUntil=0;
  static final AtomicLong blocked=new AtomicLong();
- private ParcelFileDescriptor tun;
+ private volatile ParcelFileDescriptor tun;
+ private static volatile FilterService instance;
+ static void stopNow(){FilterService a=instance;if(a!=null){Diagnostics.add("STOP solicitado pelo botão");a.shutdown();a.stopSelf();}else Diagnostics.add("STOP: serviço não está ativo");}
  private Thread reader;
  private ThreadPoolExecutor pool;
  private final Object writeLock=new Object();
  @Override public int onStartCommand(Intent i,int flags,int id){
   if(running)return START_NOT_STICKY;
+  instance=this;Diagnostics.add("START: iniciando VPN");Diagnostics.network(this);
   NotificationManager nm=getSystemService(NotificationManager.class);
   nm.createNotificationChannel(new NotificationChannel("guard","Atlas Guard",NotificationManager.IMPORTANCE_LOW));
   PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
   startForeground(1,new Notification.Builder(this,"guard").setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("Atlas Guard").setContentText("Filtragem de DNS").setContentIntent(pi).setOngoing(true).build());
   try{
-   tun=new Builder().setSession("Atlas Guard").setMtu(1500).addAddress("10.74.0.1",24).addDnsServer("10.74.0.2").addRoute("10.74.0.2",32).allowFamily(OsConstants.AF_INET6).setBlocking(true).establish();
+   tun=new Builder().setSession("Atlas Guard").setMtu(1500).addAddress("10.74.0.1",24).addDnsServer("10.74.0.2").addRoute("10.74.0.2",32).allowFamily(OsConstants.AF_INET6).setBlocking(false).establish();
    if(tun==null)throw new IOException("VPN not prepared");
-   running=true;blocked.set(0);failures.set(0);lastError="";
+   running=true;failures.set(0);lastError="";Diagnostics.add("TUN aberta: DNS virtual 10.74.0.2; IPv4 UDP; modo não bloqueante");
    pool=new ThreadPoolExecutor(4,4,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(128),new ThreadPoolExecutor.AbortPolicy());
    final ParcelFileDescriptor fd=tun;reader=new Thread(()->readPackets(fd),"atlas-tun");reader.start();
-  }catch(Exception ex){shutdown();stopSelf();}
+  }catch(Exception ex){lastError="Falha ao iniciar VPN";Diagnostics.errors.incrementAndGet();Diagnostics.add("START ERRO "+Diagnostics.reason(ex));shutdown();stopSelf();}
   return START_NOT_STICKY;
  }
  private void readPackets(ParcelFileDescriptor fd){
-  FileInputStream in=new FileInputStream(fd.getFileDescriptor());
-  FileOutputStream out=new FileOutputStream(fd.getFileDescriptor());
   byte[] b=new byte[32768];
+  java.io.FileDescriptor raw=fd.getFileDescriptor();
   try{
-   while(running&&!Thread.currentThread().isInterrupted()){
-    int n=in.read(b);if(n<=0)break;
-    if(n<28||(b[0]&0xf0)!=0x40||(b[9]&255)!=17)continue;
+   while(running&&tun==fd&&!Thread.currentThread().isInterrupted()){
+    int n;
+    try{n=android.system.Os.read(raw,b,0,b.length);}
+    catch(android.system.ErrnoException ex){if(ex.errno==OsConstants.EAGAIN||ex.errno==OsConstants.EWOULDBLOCK){Thread.sleep(15);continue;}throw ex;}
+    if(n<=0){Thread.sleep(15);continue;}
+    long count=Diagnostics.packets.incrementAndGet();
+    if(n<20||(b[0]&0xf0)!=0x40){drop("pacote não IPv4 ou curto");continue;}
     int ih=(b[0]&15)*4;
-    if(ih<20||n<ih+8||u16(b,ih+2)!=53||b[16]!=10||b[17]!=74||b[18]!=0||b[19]!=2||(u16(b,6)&0x3fff)!=0)continue;
+    if(ih<20||n<ih+8){drop("cabeçalho inválido");continue;}
+    if((b[9]&255)!=17){drop("protocolo="+(b[9]&255)+" (TCP=6, UDP=17) não implementado");continue;}
+    if(u16(b,ih+2)!=53||b[16]!=10||b[17]!=74||b[18]!=0||b[19]!=2||(u16(b,6)&0x3fff)!=0){drop("UDP fora do DNS virtual ou fragmentado");continue;}
     int len=u16(b,ih+4)-8;
-    if(len<12||ih+8+len>n)continue;
+    if(len<12||ih+8+len>n){drop("comprimento DNS inválido");continue;}
     byte[] packet=Arrays.copyOf(b,ih+8+len);
-    try{pool.execute(()->handle(packet,ih,out));}catch(RejectedExecutionException ex){try{byte[] q=Arrays.copyOfRange(packet,ih+8,packet.length);send(packet,ih,error(q,2),out);}catch(Exception ignored){}}
+    long id=Diagnostics.requests.incrementAndGet();
+    Diagnostics.add("#"+id+" RX DNS "+Diagnostics.name(question(Arrays.copyOfRange(packet,ih+8,packet.length)))+" bytes="+len);
+    try{pool.execute(()->handle(packet,ih,fd,id));}catch(RejectedExecutionException ex){Diagnostics.errors.incrementAndGet();Diagnostics.add("#"+id+" fila cheia");try{byte[] q=Arrays.copyOfRange(packet,ih+8,packet.length);send(packet,ih,error(q,2),fd,id);}catch(Exception e){Diagnostics.add("#"+id+" TX ERRO "+Diagnostics.reason(e));}}
    }
-  }catch(Exception ignored){} finally{if(running&&tun==fd)stopSelf();}
+  }catch(InterruptedException ex){Thread.currentThread().interrupt();}
+  catch(Exception ex){if(running&&tun==fd){Diagnostics.errors.incrementAndGet();Diagnostics.add("TUN leitura ERRO "+Diagnostics.reason(ex));}}
+  finally{if(running&&tun==fd){Diagnostics.add("TUN leitura encerrada");stopSelf();}}
  }
- private void handle(byte[] packet,int ih,FileOutputStream out){
+ private void drop(String detail){long n=Diagnostics.ignored.incrementAndGet();if(n<=15||n%25==0)Diagnostics.add("IGNORADO "+detail);}
+ private void handle(byte[] packet,int ih,ParcelFileDescriptor fd,long id){
+  if(!running||tun!=fd)return;
   byte[] q=Arrays.copyOfRange(packet,ih+8,packet.length);
+  long start=android.os.SystemClock.elapsedRealtime();
+  boolean autoStop=false;
   try{
    String host=question(q);
    byte[] ans;
-   if(host==null)ans=error(q,1);
-   else if(Blocklist.match(host)){blocked.incrementAndGet();ans=error(q,3);}
+   if(host==null){Diagnostics.errors.incrementAndGet();Diagnostics.add("#"+id+" DNS inválido");ans=error(q,1);}
+   else if(Blocklist.match(host)){blocked.incrementAndGet();Diagnostics.add("#"+id+" BLOQUEIO local");ans=error(q,3);}
    else{
-    try {
-     ans=resolve(q);failures.set(0);
-    } catch(Exception ex) {
-     ans=error(q,2);
-     if(failures.incrementAndGet()>=3){lastError="DNS indisponível. VPN desligada para restaurar a internet; a filtragem não está ativa.";stopSelf();}
-    }
+    try{ans=resolve(q,id);failures.set(0);Diagnostics.forwarded.incrementAndGet();Diagnostics.add("#"+id+" DNS externo OK rcode="+(ans[3]&15)+" respostas="+u16(ans,6));}
+    catch(Exception ex){Diagnostics.errors.incrementAndGet();Diagnostics.add("#"+id+" FALHA final "+Diagnostics.reason(ex));ans=error(q,2);autoStop=failures.incrementAndGet()>=3;}
    }
-   if(ans.length>1472){ans=error(q,0);ans[2]|=2;}
-   send(packet,ih,ans,out);
-  }catch(Exception ignored){}
+   if(ans.length>1472){Diagnostics.add("#"+id+" resposta grande, TC=1 (TCP não suportado)");ans=error(q,0);ans[2]|=2;}
+   send(packet,ih,ans,fd,id);
+   Diagnostics.add("#"+id+" concluído em "+(android.os.SystemClock.elapsedRealtime()-start)+" ms");
+   if(autoStop&&running&&tun==fd){lastError="DNS indisponível: proteção desligada automaticamente.";Diagnostics.add("STOP automático após falhas");new android.os.Handler(getMainLooper()).post(()->{if(tun==fd){shutdown();stopSelf();}});}
+  }catch(Exception ex){Diagnostics.errors.incrementAndGet();Diagnostics.add("#"+id+" TX/PROCESSO ERRO "+Diagnostics.reason(ex));}
  }
- private byte[] resolve(byte[] q)throws IOException {
+ private byte[] resolve(byte[] q,long id)throws IOException {
   if(android.os.SystemClock.elapsedRealtime()>=tlsUnavailableUntil){
-   try{return queryHttps(q,"94.140.14.15");}
-   catch(Exception ex){tlsUnavailableUntil=android.os.SystemClock.elapsedRealtime()+60000;}
+   try{Diagnostics.add("#"+id+" DoH 94.140.14.15:443");return queryHttps(q,"94.140.14.15");}
+   catch(Exception ex){Diagnostics.add("#"+id+" DoH ERRO "+Diagnostics.reason(ex));tlsUnavailableUntil=android.os.SystemClock.elapsedRealtime()+60000;}
   }
-  try{return queryUdp(q,"94.140.14.15");}
-  catch(Exception ex){return queryUdp(q,"94.140.15.16");}
+  try{Diagnostics.add("#"+id+" UDP 94.140.14.15:53");return queryUdp(q,"94.140.14.15");}
+  catch(Exception ex){Diagnostics.add("#"+id+" UDP1 ERRO "+Diagnostics.reason(ex));Diagnostics.add("#"+id+" UDP 94.140.15.16:53");return queryUdp(q,"94.140.15.16");}
  }
  private void bindPhysical(Socket sock)throws IOException {
   android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
@@ -166,13 +180,13 @@ public class FilterService extends VpnService {
   a[2]=(byte)(0x80|(q[2]&1));a[3]=(byte)(0x80|r);put(a,4,e<0?0:1);put(a,6,0);put(a,8,0);put(a,10,0);return a;
  }
  static int checksum(byte[] a,int n){long sum=0;for(int p=0;p<n;p+=2)sum+=u16(a,p);while((sum>>16)!=0)sum=(sum&65535)+(sum>>16);return (int)(~sum)&65535;}
- private void send(byte[] p,int ih,byte[] ans,FileOutputStream out)throws IOException{
+ private void send(byte[] p,int ih,byte[] ans,ParcelFileDescriptor fd,long id)throws Exception{
   byte[] r=new byte[28+ans.length];r[0]=0x45;put(r,2,r.length);r[8]=64;r[9]=17;
   System.arraycopy(p,16,r,12,4);System.arraycopy(p,12,r,16,4);put(r,10,checksum(r,20));
   put(r,20,53);put(r,22,u16(p,ih));put(r,24,8+ans.length);System.arraycopy(ans,0,r,28,ans.length);
-  synchronized(writeLock){if(running)out.write(r);}
+  synchronized(writeLock){if(!running||tun!=fd)return;int sent=android.system.Os.write(fd.getFileDescriptor(),r,0,r.length);if(sent!=r.length)throw new IOException("TX parcial "+sent);Diagnostics.replies.incrementAndGet();Diagnostics.add("#"+id+" TX OK bytes="+sent+" rcode="+(ans[3]&15));}
  }
- private synchronized void shutdown(){running=false;ParcelFileDescriptor fd=tun;tun=null;if(fd!=null)try{fd.close();}catch(IOException ignored){}if(reader!=null)reader.interrupt();if(pool!=null)pool.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);}
+ private synchronized void shutdown(){running=false;ParcelFileDescriptor fd=tun;tun=null;if(reader!=null)reader.interrupt();if(pool!=null)pool.shutdownNow();synchronized(writeLock){if(fd!=null)try{fd.close();Diagnostics.add("STOP TUN fechada");}catch(IOException ex){Diagnostics.add("STOP ERRO "+Diagnostics.reason(ex));}}stopForeground(STOP_FOREGROUND_REMOVE);if(instance==this)instance=null;Diagnostics.add("STOP proteção desligada");}
  @Override public void onDestroy(){shutdown();super.onDestroy();}
  @Override public void onRevoke(){shutdown();stopSelf();super.onRevoke();}
 }
