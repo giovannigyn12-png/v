@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import javax.net.ssl.*;
 public class FilterService extends VpnService {
  static volatile boolean running=false;
+ static volatile boolean restrictedSession=false;
+ static void setRestrictedSession(boolean on){restrictedSession=on&&running;Diagnostics.add(restrictedSession?"Sessão autorizada: filtro adulto temporariamente suspenso no dispositivo":"Filtro adulto restaurado");}
  static volatile String lastError="";
  private final java.util.concurrent.atomic.AtomicInteger failures=new java.util.concurrent.atomic.AtomicInteger();
  private volatile long tlsUnavailableUntil=0;
@@ -59,7 +61,7 @@ public class FilterService extends VpnService {
     if(len<12||ih+8+len>n){drop("comprimento DNS inválido");continue;}
     byte[] packet=Arrays.copyOf(b,ih+8+len);
     long id=Diagnostics.requests.incrementAndGet();
-    Diagnostics.add("#"+id+" RX DNS "+Diagnostics.name(question(Arrays.copyOfRange(packet,ih+8,packet.length)))+" tipo="+(endQuestion(Arrays.copyOfRange(packet,ih+8,packet.length))<0?"?":String.valueOf(u16(packet,ih+8+endQuestion(Arrays.copyOfRange(packet,ih+8,packet.length))-4)))+" bytes="+len);
+    Diagnostics.add("#"+id+" RX DNS "+Diagnostics.name(question(Arrays.copyOfRange(packet,ih+8,packet.length)))+" bytes="+len);
     try{pool.execute(()->handle(packet,ih,fd,id));}catch(RejectedExecutionException ex){Diagnostics.errors.incrementAndGet();Diagnostics.add("#"+id+" fila cheia");try{byte[] q=Arrays.copyOfRange(packet,ih+8,packet.length);send(packet,ih,error(q,2),fd,id);}catch(Exception e){Diagnostics.add("#"+id+" TX ERRO "+Diagnostics.reason(e));}}
    }
   }catch(InterruptedException ex){Thread.currentThread().interrupt();}
@@ -76,9 +78,9 @@ public class FilterService extends VpnService {
    String host=question(q);
    byte[] ans;
    if(host==null){Diagnostics.errors.incrementAndGet();Diagnostics.add("#"+id+" DNS inválido");ans=error(q,1);}
-   else if(Blocklist.match(host)){blocked.incrementAndGet();Diagnostics.add("#"+id+" BLOQUEIO local");ans=error(q,3);}
+   else if(Blocklist.ads(host)||(!restrictedSession&&Blocklist.adult(host))){blocked.incrementAndGet();Diagnostics.add("#"+id+" BLOQUEIO local");ans=error(q,3);}
    else{
-    try{ans=resolve(q,id);failures.set(0);Diagnostics.forwarded.incrementAndGet();if((ans[3]&15)==0&&u16(ans,6)>0)Diagnostics.positive.incrementAndGet();else Diagnostics.negative.incrementAndGet();Diagnostics.add("#"+id+" DNS externo "+((ans[3]&15)==0&&u16(ans,6)>0?"POSITIVO":"NEGATIVO/VAZIO")+" rcode="+(ans[3]&15)+" respostas="+u16(ans,6));}
+    try{boolean exception=restrictedSession;ans=resolve(q,id,exception);if(exception&&!restrictedSession)ans=resolve(q,id,false);failures.set(0);Diagnostics.forwarded.incrementAndGet();Diagnostics.add("#"+id+" DNS externo OK rcode="+(ans[3]&15)+" respostas="+u16(ans,6));}
     catch(Exception ex){Diagnostics.errors.incrementAndGet();Diagnostics.add("#"+id+" FALHA final "+Diagnostics.reason(ex));ans=error(q,2);autoStop=failures.incrementAndGet()>=3;}
    }
    if(ans.length>1472){Diagnostics.add("#"+id+" resposta grande, TC=1 (TCP não suportado)");ans=error(q,0);ans[2]|=2;}
@@ -87,13 +89,14 @@ public class FilterService extends VpnService {
    if(autoStop&&running&&tun==fd){lastError="DNS indisponível: proteção desligada automaticamente.";Diagnostics.add("STOP automático após falhas");new android.os.Handler(getMainLooper()).post(()->{if(tun==fd){shutdown();stopSelf();}});}
   }catch(Exception ex){Diagnostics.errors.incrementAndGet();Diagnostics.add("#"+id+" TX/PROCESSO ERRO "+Diagnostics.reason(ex));}
  }
- private byte[] resolve(byte[] q,long id)throws IOException {
+ private byte[] resolve(byte[] q,long id,boolean exception)throws IOException {
+  if(exception){try{return queryUdp(q,"94.140.14.14");}catch(Exception e){return queryUdp(q,"94.140.15.15");}}
   if(android.os.SystemClock.elapsedRealtime()>=tlsUnavailableUntil){
-   try{Diagnostics.add("#"+id+" DoH 94.140.14.15:443");byte[] a=queryHttps(q,"94.140.14.15");Diagnostics.dohOk.incrementAndGet();return a;}
-   catch(Exception ex){Diagnostics.transportErrors.incrementAndGet();Diagnostics.add("#"+id+" DoH ERRO "+Diagnostics.reason(ex));tlsUnavailableUntil=android.os.SystemClock.elapsedRealtime()+60000;}
+   try{Diagnostics.add("#"+id+" DoH 94.140.14.15:443");return queryHttps(q,"94.140.14.15");}
+   catch(Exception ex){Diagnostics.add("#"+id+" DoH ERRO "+Diagnostics.reason(ex));tlsUnavailableUntil=android.os.SystemClock.elapsedRealtime()+60000;}
   }
-  try{Diagnostics.add("#"+id+" UDP 94.140.14.15:53");byte[] a=queryUdp(q,"94.140.14.15");Diagnostics.udpOk.incrementAndGet();return a;}
-  catch(Exception ex){Diagnostics.transportErrors.incrementAndGet();Diagnostics.add("#"+id+" UDP1 ERRO "+Diagnostics.reason(ex));Diagnostics.add("#"+id+" UDP 94.140.15.16:53");byte[] a=queryUdp(q,"94.140.15.16");Diagnostics.udpOk.incrementAndGet();return a;}
+  try{Diagnostics.add("#"+id+" UDP 94.140.14.15:53");return queryUdp(q,"94.140.14.15");}
+  catch(Exception ex){Diagnostics.add("#"+id+" UDP1 ERRO "+Diagnostics.reason(ex));Diagnostics.add("#"+id+" UDP 94.140.15.16:53");return queryUdp(q,"94.140.15.16");}
  }
  private void bindPhysical(Socket sock)throws IOException {
   android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
@@ -114,8 +117,8 @@ public class FilterService extends VpnService {
  }
  private byte[] queryHttps(byte[] q,String ip)throws IOException {
   try(Socket raw=new Socket()){
-   raw.bind(new InetSocketAddress(0));
-   if(!protect(raw))throw new IOException("VPN protect failed after socket bind");
+   if(!protect(raw))throw new IOException("VPN protect failed");
+   bindPhysical(raw);
    raw.connect(new InetSocketAddress(ip,443),1200);raw.setSoTimeout(1800);
    String name="family.adguard-dns.com";
    SSLSocketFactory factory=(SSLSocketFactory)SSLSocketFactory.getDefault();
@@ -150,8 +153,7 @@ public class FilterService extends VpnService {
  }
  private byte[] queryTls(byte[] q,String ip)throws IOException{
   try(Socket raw=new Socket()){
-   raw.bind(new InetSocketAddress(0));
-   if(!protect(raw))throw new IOException("VPN protect failed after socket bind");
+   if(!protect(raw))throw new IOException("VPN protect failed");
    raw.connect(new InetSocketAddress(ip,853),2000);raw.setSoTimeout(2500);
    String name="family.adguard-dns.com";
    SSLSocketFactory factory=(SSLSocketFactory)SSLSocketFactory.getDefault();
@@ -187,7 +189,7 @@ public class FilterService extends VpnService {
   put(r,20,53);put(r,22,u16(p,ih));put(r,24,8+ans.length);System.arraycopy(ans,0,r,28,ans.length);
   synchronized(writeLock){if(!running||tun!=fd)return;int sent=android.system.Os.write(fd.getFileDescriptor(),r,0,r.length);if(sent!=r.length)throw new IOException("TX parcial "+sent);Diagnostics.replies.incrementAndGet();Diagnostics.add("#"+id+" TX OK bytes="+sent+" rcode="+(ans[3]&15));}
  }
- private synchronized void shutdown(){running=false;ParcelFileDescriptor fd=tun;tun=null;if(reader!=null)reader.interrupt();if(pool!=null)pool.shutdownNow();synchronized(writeLock){if(fd!=null)try{fd.close();Diagnostics.add("STOP TUN fechada");}catch(IOException ex){Diagnostics.add("STOP ERRO "+Diagnostics.reason(ex));}}stopForeground(STOP_FOREGROUND_REMOVE);if(instance==this)instance=null;Diagnostics.add("STOP proteção desligada");}
+ private synchronized void shutdown(){running=false;restrictedSession=false;ParcelFileDescriptor fd=tun;tun=null;if(reader!=null)reader.interrupt();if(pool!=null)pool.shutdownNow();synchronized(writeLock){if(fd!=null)try{fd.close();Diagnostics.add("STOP TUN fechada");}catch(IOException ex){Diagnostics.add("STOP ERRO "+Diagnostics.reason(ex));}}stopForeground(STOP_FOREGROUND_REMOVE);if(instance==this)instance=null;Diagnostics.add("STOP proteção desligada");}
  @Override public void onDestroy(){shutdown();super.onDestroy();}
  @Override public void onRevoke(){shutdown();stopSelf();super.onRevoke();}
 }
