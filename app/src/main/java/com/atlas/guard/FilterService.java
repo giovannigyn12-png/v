@@ -47,7 +47,7 @@ public class FilterService extends VpnService {
    while(running&&tun==fd&&!Thread.currentThread().isInterrupted()){
     int n;
     try{n=android.system.Os.read(raw,b,0,b.length);}
-    catch(android.system.ErrnoException ex){if(ex.errno==OsConstants.EAGAIN||ex.errno==OsConstants.EWOULDBLOCK){Thread.sleep(15);continue;}throw ex;}
+    catch(android.system.ErrnoException ex){if(ex.errno==OsConstants.EAGAIN){Thread.sleep(15);continue;}throw ex;}
     if(n<=0){Thread.sleep(15);continue;}
     long count=Diagnostics.packets.incrementAndGet();
     if(n<20||(b[0]&0xf0)!=0x40){drop("pacote não IPv4 ou curto");continue;}
