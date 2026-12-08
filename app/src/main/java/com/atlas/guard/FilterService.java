@@ -14,6 +14,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import javax.net.ssl.*;
 public class FilterService extends VpnService {
  static volatile boolean running=false;
+ static volatile String lastError="";
+ private final java.util.concurrent.atomic.AtomicInteger failures=new java.util.concurrent.atomic.AtomicInteger();
+ private volatile long tlsUnavailableUntil=0;
  static final AtomicLong blocked=new AtomicLong();
  private ParcelFileDescriptor tun;
  private Thread reader;
@@ -26,9 +29,9 @@ public class FilterService extends VpnService {
   PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
   startForeground(1,new Notification.Builder(this,"guard").setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("Atlas Guard").setContentText("Filtragem de DNS").setContentIntent(pi).setOngoing(true).build());
   try{
-   tun=new Builder().setSession("Atlas Guard").setMtu(1500).addAddress("10.74.0.1",32).addDnsServer("10.74.0.2").addRoute("10.74.0.2",32).allowFamily(OsConstants.AF_INET6).setBlocking(true).establish();
+   tun=new Builder().setSession("Atlas Guard").setMtu(1500).addAddress("10.74.0.1",24).addDnsServer("10.74.0.2").addRoute("10.74.0.2",32).allowFamily(OsConstants.AF_INET6).setBlocking(true).establish();
    if(tun==null)throw new IOException("VPN not prepared");
-   running=true;blocked.set(0);
+   running=true;blocked.set(0);failures.set(0);lastError="";
    pool=new ThreadPoolExecutor(4,4,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(128),new ThreadPoolExecutor.AbortPolicy());
    final ParcelFileDescriptor fd=tun;reader=new Thread(()->readPackets(fd),"atlas-tun");reader.start();
   }catch(Exception ex){shutdown();stopSelf();}
@@ -59,12 +62,77 @@ public class FilterService extends VpnService {
    if(host==null)ans=error(q,1);
    else if(Blocklist.match(host)){blocked.incrementAndGet();ans=error(q,3);}
    else{
-    try{ans=queryTls(q,"94.140.14.15");}
-    catch(Exception first){try{ans=queryTls(q,"94.140.15.16");}catch(Exception second){ans=error(q,2);}}
+    try {
+     ans=resolve(q);failures.set(0);
+    } catch(Exception ex) {
+     ans=error(q,2);
+     if(failures.incrementAndGet()>=3){lastError="DNS indisponível. VPN desligada para restaurar a internet; a filtragem não está ativa.";stopSelf();}
+    }
    }
    if(ans.length>1472){ans=error(q,0);ans[2]|=2;}
    send(packet,ih,ans,out);
   }catch(Exception ignored){}
+ }
+ private byte[] resolve(byte[] q)throws IOException {
+  if(android.os.SystemClock.elapsedRealtime()>=tlsUnavailableUntil){
+   try{return queryHttps(q,"94.140.14.15");}
+   catch(Exception ex){tlsUnavailableUntil=android.os.SystemClock.elapsedRealtime()+60000;}
+  }
+  try{return queryUdp(q,"94.140.14.15");}
+  catch(Exception ex){return queryUdp(q,"94.140.15.16");}
+ }
+ private void bindPhysical(Socket sock)throws IOException {
+  android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+  android.net.Network best=null;
+  for(android.net.Network net:cm.getAllNetworks()){
+   android.net.NetworkCapabilities c=cm.getNetworkCapabilities(net);
+   if(c!=null&&c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)&&c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN)){
+    if(best==null)best=net;
+    if(c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)){best=net;break;}
+   }
+  }
+  if(best!=null)best.bindSocket(sock);
+ }
+ private static String line(InputStream in)throws IOException{
+  ByteArrayOutputStream b=new ByteArrayOutputStream();
+  for(int i=0;i<8192;i++){int c=in.read();if(c<0)throw new EOFException();if(c==10)return b.toString("US-ASCII").trim();if(c!=13)b.write(c);}
+  throw new IOException("HTTP line too long");
+ }
+ private byte[] queryHttps(byte[] q,String ip)throws IOException {
+  try(Socket raw=new Socket()){
+   if(!protect(raw))throw new IOException("VPN protect failed");
+   bindPhysical(raw);
+   raw.connect(new InetSocketAddress(ip,443),1200);raw.setSoTimeout(1800);
+   String name="family.adguard-dns.com";
+   SSLSocketFactory factory=(SSLSocketFactory)SSLSocketFactory.getDefault();
+   try(SSLSocket tls=(SSLSocket)factory.createSocket(raw,name,443,true)){
+    SSLParameters p=tls.getSSLParameters();p.setEndpointIdentificationAlgorithm("HTTPS");p.setServerNames(java.util.Collections.singletonList(new SNIHostName(name)));tls.setSSLParameters(p);tls.setSoTimeout(1800);tls.startHandshake();
+    OutputStream out=tls.getOutputStream();
+    String headers="POST /dns-query HTTP/1.1\r\nHost: "+name+"\r\nContent-Type: application/dns-message\r\nAccept: application/dns-message\r\nContent-Length: "+q.length+"\r\nConnection: close\r\n\r\n";
+    out.write(headers.getBytes(StandardCharsets.US_ASCII));out.write(q);out.flush();
+    DataInputStream in=new DataInputStream(new BufferedInputStream(tls.getInputStream()));
+    if(!line(in).matches("HTTP/1\\.[01] 200.*"))throw new IOException("DoH status");
+    int length=-1;boolean chunked=false;String l;
+    while(!(l=line(in)).isEmpty()){String lower=l.toLowerCase(Locale.ROOT);if(lower.startsWith("content-length:"))length=Integer.parseInt(l.substring(15).trim());if(lower.startsWith("transfer-encoding:")&&lower.contains("chunked"))chunked=true;}
+    byte[] a;
+    if(chunked){ByteArrayOutputStream data=new ByteArrayOutputStream();while(true){int n=Integer.parseInt(line(in).split(";",2)[0].trim(),16);if(n==0)break;if(n<0||n>65535-data.size())throw new IOException("DoH size");byte[] part=new byte[n];in.readFully(part);data.write(part);line(in);}a=data.toByteArray();}
+    else if(length>=12&&length<=65535){a=new byte[length];in.readFully(a);}
+    else throw new IOException("DoH size");
+    return valid(q,a);
+   }
+  }
+ }
+ private byte[] queryUdp(byte[] q,String ip)throws IOException{
+  try(DatagramSocket sock=new DatagramSocket()){
+   if(!protect(sock))throw new IOException("VPN protect failed");
+   sock.connect(InetAddress.getByName(ip),53);sock.setSoTimeout(1300);
+   sock.send(new DatagramPacket(q,q.length));byte[] buf=new byte[4096];DatagramPacket reply=new DatagramPacket(buf,buf.length);sock.receive(reply);
+   return valid(q,Arrays.copyOf(buf,reply.getLength()));
+  }
+ }
+ private byte[] valid(byte[] q,byte[] a)throws IOException{
+  if(a.length<12||a[0]!=q[0]||a[1]!=q[1]||(a[2]&128)==0||(a[3]&15)==2||(a[3]&15)==5)throw new IOException("DNS response invalid");
+  return a;
  }
  private byte[] queryTls(byte[] q,String ip)throws IOException{
   try(Socket raw=new Socket()){
