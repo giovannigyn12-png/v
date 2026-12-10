@@ -22,7 +22,7 @@ final class Diagnostics {
  static String reason(Throwable t){return t.getClass().getSimpleName()+": "+String.valueOf(t.getMessage()).replaceAll("[\\r\\n]"," ");}
  static synchronized void clear(){lines.clear();packets.set(0);requests.set(0);replies.set(0);errors.set(0);ignored.set(0);forwarded.set(0);FilterService.blocked.set(0);}
  static synchronized String report(){
-  StringBuilder b=new StringBuilder("Atlas Guard 0.1.7 | Android "+android.os.Build.VERSION.RELEASE+" (SDK "+android.os.Build.VERSION.SDK_INT+")\n");
+  StringBuilder b=new StringBuilder("Phylax 0.2.0 | Android "+android.os.Build.VERSION.RELEASE+" (SDK "+android.os.Build.VERSION.SDK_INT+")\n");
   b.append("VPN: ").append(FilterService.running?"ATIVA":"DESLIGADA").append("\nPacotes: ").append(packets.get()).append(" | DNS: ").append(requests.get()).append("\nRespostas enviadas: ").append(replies.get()).append(" | DNS externo OK: ").append(forwarded.get()).append("\nBloqueios locais: ").append(FilterService.blocked.get()).append(" | Erros: ").append(errors.get()).append(" | Ignorados: ").append(ignored.get()).append("\n----------------------\n");
   for(String l:lines)b.append(l).append('\n');return b.toString();
  }

@@ -26,13 +26,13 @@ public class FilterService extends VpnService {
  private final Object writeLock=new Object();
  @Override public int onStartCommand(Intent i,int flags,int id){
   if(running)return START_NOT_STICKY;
-  instance=this;Diagnostics.add("START: iniciando VPN");Diagnostics.network(this);
+  instance=this;Blocklist.load(this);Diagnostics.add("START: iniciando VPN");Diagnostics.network(this);
   NotificationManager nm=getSystemService(NotificationManager.class);
-  nm.createNotificationChannel(new NotificationChannel("guard","Atlas Guard",NotificationManager.IMPORTANCE_LOW));
+  nm.createNotificationChannel(new NotificationChannel("guard","Phylax",NotificationManager.IMPORTANCE_LOW));
   PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
-  startForeground(1,new Notification.Builder(this,"guard").setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("Atlas Guard").setContentText("Filtragem de DNS").setContentIntent(pi).setOngoing(true).build());
+  startForeground(1,new Notification.Builder(this,"guard").setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("Phylax").setContentText("Filtragem de DNS").setContentIntent(pi).setOngoing(true).build());
   try{
-   tun=new Builder().setSession("Atlas Guard").setMtu(1500).addAddress("10.74.0.1",24).addDnsServer("10.74.0.2").addRoute("10.74.0.2",32).allowFamily(OsConstants.AF_INET6).setBlocking(false).establish();
+   tun=new Builder().setSession("Phylax").setMtu(1500).addAddress("10.74.0.1",24).addDnsServer("10.74.0.2").addRoute("10.74.0.2",32).allowFamily(OsConstants.AF_INET6).setBlocking(false).establish();
    if(tun==null)throw new IOException("VPN not prepared");
    running=true;failures.set(0);lastError="";Diagnostics.add("TUN aberta: DNS virtual 10.74.0.2; IPv4 UDP; modo não bloqueante");
    pool=new ThreadPoolExecutor(4,4,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(128),new ThreadPoolExecutor.AbortPolicy());
