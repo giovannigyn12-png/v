@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
   root=column();root.setBackgroundColor(BG);
   LinearLayout header=row();header.setPadding(dp(20),dp(14),dp(20),dp(12));
   Shield mark=new Shield();header.addView(mark,new LinearLayout.LayoutParams(dp(38),dp(43)));
-  LinearLayout word=column();word.setPadding(dp(10),0,0,0);TextView brand=text("PHYLAX",25,WHITE,true);brand.setLetterSpacing(.13f);word.addView(brand);word.addView(text("SEU GUARDIÃO DIGITAL",10,CYAN,true));header.addView(word,new LinearLayout.LayoutParams(0,-2,1));header.addView(text("0.2.0",12,MUTED,false));root.addView(header);
+  LinearLayout word=column();word.setPadding(dp(10),0,0,0);TextView brand=text("PHYLAX",25,WHITE,true);brand.setLetterSpacing(.13f);word.addView(brand);word.addView(text("SEU GUARDIÃO DIGITAL",10,CYAN,true));header.addView(word,new LinearLayout.LayoutParams(0,-2,1));header.addView(text("0.2.1",12,MUTED,false));root.addView(header);
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);body=column();body.setPadding(dp(18),dp(4),dp(18),dp(22));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   if(i==0)home();else if(i==1)media();else if(i==2)protection();else if(i==3)insights();else settings();
   nav=row();nav.setPadding(dp(5),dp(6),dp(5),dp(7));nav.setBackgroundColor(0xff0a192b);
@@ -49,18 +49,18 @@ public class MainActivity extends Activity {
   focusCard();
  }
  private void focusCard(){LinearLayout c=card();label(c,"Modo foco","Temporizador de concentração. Não bloqueia outros aplicativos.");focusClock=text("",32,CYAN,true);add(c,focusClock,12);LinearLayout r=row();for(int m:new int[]{25,50,90}){Button b=button(m+" min",false,v->{prefs.edit().putLong("focusUntil",System.currentTimeMillis()+m*60000L).apply();update();});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);r.addView(b,lp);}add(c,r,10);focusButton=button("Encerrar sessão",false,v->{prefs.edit().remove("focusUntil").apply();update();});add(c,focusButton,8);}
- private void media(){heading("Central de mídia","Tudo em um só lugar, sem promessas falsas.");
+ private void media(){heading("Central de mídia","Assista e ouça dentro do Phylax.");
   LinearLayout c=card();c.setBackground(gradient());label(c,"♫  Seu som, suas escolhas","Reprodução em segundo plano para áudio local e serviços compatíveis.");
-  service("YouTube","Vídeos e playlists • reprodução conforme sua conta","com.google.android.youtube","https://www.youtube.com/");
-  service("Spotify","Músicas e podcasts • anúncios conforme seu plano","com.spotify.music","https://open.spotify.com/");
-  service("YouTube Music","Música e podcasts • recursos conforme sua conta","com.google.android.apps.youtube.music","https://music.youtube.com/");
-  c=card();label(c,"YouTube integrado","Navegador experimental da versão anterior. O filtro de anúncios não é garantido.");action(c,"Abrir navegador integrado",false,v->startActivity(new Intent(this,VideoActivity.class)));
+  service("YouTube","Vídeos e playlists • player integrado","youtube");
+  service("Spotify","Player web experimental • requer conta compatível","spotify");
+  service("YouTube Music","Músicas e playlists • player integrado","music");
+  c=card();label(c,"Multitarefa","Use a janela flutuante dentro do player. A opção de manter mídia em segundo plano é experimental e depende do site.");
   c=card();label(c,"Player Phylax","Arquivos de áudio próprios, sem anúncios, inclusive com tela desligada.");audioStatus=text("",15,CYAN,true);add(c,audioStatus,10);action(c,"Selecionar áudio do dispositivo",true,v->{Intent a=new Intent(Intent.ACTION_OPEN_DOCUMENT);a.setType("audio/*");a.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(a,9);});
   action(c,"Pausar / continuar",false,v->audio("toggle",0));action(c,"Encerrar reprodução",false,v->audio("stop",0));
   LinearLayout timers=row();for(int m:new int[]{15,30,60}){Button b=button(m+" min",false,v->audio("timer",m));timers.addView(b,new LinearLayout.LayoutParams(0,-2,1));}add(c,text("Timer de sono do player local",13,MUTED,true),14);add(c,timers,7);action(c,"Cancelar timer",false,v->audio("timer",0));
   c=card();label(c,"Compatibilidade","A VPN filtra domínios conhecidos, mas não remove anúncios incorporados ao streaming. Segundo plano e janela flutuante dos serviços dependem de suas regras e do Android.");
  }
- private void service(String name,String desc,String pkg,String url){LinearLayout c=card();label(c,name,desc);action(c,"Abrir "+name,false,v->{Intent x=getPackageManager().getLaunchIntentForPackage(pkg);if(x!=null){startActivity(x);return;}try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("Nenhum app disponível");}});}
+ private void service(String name,String desc,String key){LinearLayout c=card();label(c,name,desc);action(c,"Reproduzir no Phylax",true,v->startActivity(new Intent(this,VideoActivity.class).putExtra("service",key)));}
  private void protection(){heading("Escudo digital","Proteção familiar e de publicidade.");
   LinearLayout c=card();state=text("",21,CYAN,true);add(c,state,0);detail=text("",13,MUTED,false);add(c,detail,8);power=button("Ativar proteção",true,v->toggleProtection());add(c,power,12);
   c=card();label(c,"Conteúdo adulto","Sempre incluído enquanto o filtro DNS está ativo. Sem lista de exceções.");add(c,text("Filtro familiar • AdGuard DNS",14,CYAN,true),10);
@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
  private void settings(){heading("Ajustes inteligentes","Privacidade e sistema.");
   LinearLayout c=card();label(c,"Privacidade do diagnóstico","Os domínios ficam ocultos por padrão; o relatório não é enviado automaticamente.");Switch sw=new Switch(this);sw.setText("Exibir domínios no relatório");sw.setTextColor(WHITE);sw.setChecked(Diagnostics.showDomains);sw.setOnCheckedChangeListener((x,on)->Diagnostics.showDomains=on);add(c,sw,10);
   c=card();label(c,"Conexão e VPN","Configurações nativas e solução de problemas.");action(c,"Configurações de VPN",false,v->{try{startActivity(new Intent(Settings.ACTION_VPN_SETTINGS));}catch(Exception e){startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS));}});action(c,"Configurações do aplicativo",false,v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));action(c,"Testar conexão",false,v->{show(3);test();});
-  c=card();label(c,"Sobre o Phylax","Versão 0.2.0 • projeto experimental. DNS familiar via HTTPS, com fallback UDP não criptografado. Não é uma VPN de anonimato nem substitui antivírus.");
+  c=card();label(c,"Sobre o Phylax","Versão 0.2.1 • projeto experimental. DNS familiar via HTTPS, com fallback UDP não criptografado. Não é uma VPN de anonimato nem substitui antivírus.");
  }
  private void update(){boolean on=FilterService.running;if(state!=null){state.setText(on?"Proteção ativa":"Proteção desligada");state.setTextColor(on?CYAN:WHITE);}if(detail!=null)detail.setText(on?"Filtro DNS familiar em execução":"Ative o filtro para proteger consultas DNS. "+FilterService.lastError);if(power!=null)power.setText(on?"Desativar proteção":"Ativar proteção");
   if(counts!=null)counts.setText(String.format(Locale.getDefault(),"%,d bloqueios locais\n%,d consultas DNS  •  %,d erros",FilterService.blocked.get(),Diagnostics.requests.get(),Diagnostics.errors.get()));
